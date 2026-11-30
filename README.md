@@ -1,10 +1,30 @@
+<div align="center">
+
 # LSS Helper
+
+[![LSS Helper](https://img.shields.io/github/v/release/Kiritosky/lsshelper?style=flat&color=d7263d&label=LSS%20Helper)](https://github.com/Kiritosky/lsshelper/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/Kiritosky/lsshelper/total?style=flat&color=1f2937)](https://github.com/Kiritosky/lsshelper/releases)
+[![Tampermonkey](https://img.shields.io/badge/Tampermonkey-Violentmonkey_|_Userscripts-1f2937?style=flat&logo=tampermonkey&logoColor=white)](#installation-am-pc)
+
+<a href="https://github.com/Kiritosky/lsshelper/releases/latest/download/lsshelper.user.js"><img height="48" src="https://art.maximjsx.com/api/button?text=LSS%20Helper%20installieren&icon=download&color=d7263d&height=48" alt="LSS Helper installieren"></a>
+<a href="https://raw.githubusercontent.com/Kiritosky/lsshelper/main/lssdesign.user.js"><img height="48" src="https://art.maximjsx.com/api/button?text=LSS%20Design%20installieren&icon=download&look=dark&color=d7263d&height=48" alt="LSS Design installieren"></a>
+
+</div>
 
 Userscript für das [Leitstellenspiel](https://www.leitstellenspiel.de):
 markiert passende AAOs im Einsatzfenster, legt fehlende AAOs an, prüft vorhandene,
 passt die Fahrzeugbesatzung an das Personal an, schlägt bei Sprechwünschen das beste
 Krankenhaus, die beste Zelle oder Übergabestelle vor (einzelne Ziele lassen sich sperren)
 und leitet nach der Wahl automatisch zum nächsten Sprechwunsch weiter.
+
+| Wo | Was der Helper macht |
+|---|---|
+| Einsatzfenster | Markiert AAOs mit passendem Namen und passenden Fahrzeugen in eigenen Farben, zählt vorhandene Fahrzeuge ab, legt fehlende AAOs per Knopf an und tauscht THW-Fahrzeuge, wenn ein anderes passendes frei ist |
+| Sprechwünsche | Schlägt das beste Krankenhaus, die beste Zelle oder Übergabestelle als großen Knopf vor, eigene Gebäude vor Verbandsgebäuden, mit Höchstgrenze für die Verbandsabgabe; auch im Fenster vom LSS Manager |
+| Wachen | Passt die Besatzung ans Personal an, zeigt Personalbedarf und Ausbauten (im Bau mit Restzeit, aktiv, inaktiv, nicht gebaut) |
+| Einstellungen | Jede Funktion einzeln an- und abschaltbar, Farben einstellbar, über ⚙ in der Helfer-Leiste |
+
+Läuft auf [leitstellenspiel.de](https://www.leitstellenspiel.de) und [polizei.leitstellenspiel.de](https://polizei.leitstellenspiel.de).
 
 ## Download
 

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Design
 // @namespace    lsshelper
-// @version      0.4.1
+// @version      0.4.2
 // @description  Neues Aussehen fürs Leitstellenspiel: Nacht- und Tagansicht, große Karte, Einsatzliste rechts, Funk, Wachen und Chat als Reiter, Schnellsuche. Ändert nur das Aussehen, nicht die Seite.
 // @match        https://www.leitstellenspiel.de/*
 // @match        https://polizei.leitstellenspiel.de/*
@@ -296,9 +296,14 @@
 :root.lssd body .missionSideBarEntry .mission_overview_countdown { font-family: var(--lssd-mono); font-size: 12px; color: var(--lssd-muted); font-variant-numeric: tabular-nums; }
 :root.lssd body .missionSideBarEntryScrollInvisible { background-color: transparent; }
 /* Freigegebene und Verbandseinsätze: im Spiel ein greller Grünverlauf (Regel mit ID, daher hier auch mit ID),
-   hier nur ein leichter Farbton, damit sie sich von eigenen Einsätzen abheben */
+   hier ein leichter Grünton und ein grüner Streifen rechts (links zeigt der Streifen den Einsatzstatus) */
 :root.lssd body #missions .missionSideBarEntry .panel-heading { background: transparent; }
-:root.lssd body #missions .missionSideBarEntry .panel-success { background: color-mix(in srgb, var(--lssd-accent) 9%, var(--lssd-panel)); }
+:root.lssd body #missions .missionSideBarEntry .panel-success,
+:root.lssd body #missions [id$="_alliance"] .missionSideBarEntry .panel,
+:root.lssd body #missions #mission_list_alliance_event .missionSideBarEntry .panel {
+  background: color-mix(in srgb, var(--lssd-green) 12%, var(--lssd-panel));
+  box-shadow: inset -4px 0 0 var(--lssd-green);
+}
 :root.lssd body .panel-heading { background-image: none; }
 
 /* Graue Flächen des Spiel-Dunkelmodus hinter den Fenstern und um das Einsatzfenster */

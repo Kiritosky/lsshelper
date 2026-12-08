@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Helper
 // @namespace    lsshelper
-// @version      0.37.0
+// @version      0.38.0
 // @description  Helfer für das Leitstellenspiel: markiert passende AAOs, legt AAOs an, prüft sie und passt die Fahrzeugbesatzung einer Wache ans Personal an.
 // @match        https://www.leitstellenspiel.de/*
 // @match        https://polizei.leitstellenspiel.de/*
@@ -1863,6 +1863,9 @@
         TRAINING[type] = { wildfire: 1 };
     });
     [191, 192].forEach(type => (STAFF[type] = [0, 0]));
+    // ITH (Typ 193): laut Kaufseite 3–4 Personen, davon 1 Notarzt und 2 Intensivpflege
+    STAFF[193] = [3, 4];
+    TRAINING[193] = { notarzt: 1, intensive_care: 2 };
     // Dekon-P: Lehrgang nötig, die Daten nennen aber keine Zahl
     TRAINING[53] = TRAINING[53] || { dekon_p: 6 };
 
@@ -1886,7 +1889,7 @@
     function applyVehicleData(data) {
         if (!data || !data.staff) return;
         ['req', 'reqForms', 'pre', 'vehicles', 'possible', 'buildings'].forEach(key => Object.assign(dataLabels[key], data[key] || {}));
-        if (data.v === 3) {
+        if (data.v >= 3) {
             Object.keys(TRAINING_ALL).forEach(type => delete TRAINING_ALL[type]);
             Object.keys(TRAINING_PREFER).forEach(type => delete TRAINING_PREFER[type]);
             Object.assign(TRAINING_ALL, data.trainingAll || {});
@@ -1899,6 +1902,67 @@
         });
     }
 
+    // Offizielle Angaben der Kaufseite überschreiben die LSSM-Daten. Zwei Schreibweisen:
+    // „(ELW 2)“: die ganze Mindestbesatzung braucht den Lehrgang. „2x Verpflegungshelfer 1x Betreuungsdienst“: feste Plätze.
+    // Gelesen wird je Wachentyp eine eigene Wache. Typen, die keine eigene Wache anbietet, behalten die LSSM-Daten.
+    async function readPurchasePages(data, educations) {
+        const baseName = s => normalize(String(s).replace(/(\s+Lehrgang|-?Ausbildung|\s+Fortbildung)$/i, ''));
+        const keysByName = {};
+        educations.forEach(e => {
+            if (!e.education_key) return;
+            const name = baseName(e.caption);
+            keysByName[name] = (keysByName[name] || []).concat(e.education_key);
+        });
+        const offered = new Set(Object.values(data.possible).flat().map(String));
+        const byType = {};
+        (await fetchJson('/api/buildings')).forEach(b => {
+            if (offered.has(String(b.building_type))) byType[b.building_type] = byType[b.building_type] || b.id;
+        });
+        for (const id of Object.values(byType)) {
+            await sleep(150);
+            const doc = await fetchDoc(`/buildings/${id}/vehicles/new`);
+            // Seite ohne jede Lehrgangsangabe: Aufbau geändert, dann lieber nichts übernehmen
+            if (!/Sonderausbildung/.test(doc.body.textContent)) continue;
+            doc.querySelectorAll('.vehicle_type').forEach(card => {
+                const link = card.querySelector('a[href*="/vehicle/"]');
+                const type = link && (link.getAttribute('href').match(/\/vehicle\/\d+\/(\d+)\//) || [])[1];
+                if (!type) return;
+                const text = card.textContent;
+                const max = text.match(/Max\. Personen:\s*(\d+)/);
+                // „Min. Personen“ steht nur da, wenn mehr als 1 nötig ist
+                if (max) data.staff[type] = [+(text.match(/Min\. Personen:\s*(\d+)/) || [0, Math.min(1, +max[1])])[1], +max[1]];
+                const box = Array.from(card.querySelectorAll('.alert')).find(a => /Sonderausbildung/.test(a.textContent));
+                const lines = box
+                    ? Array.from(box.childNodes)
+                          .filter(n => n.nodeType === 3)
+                          .map(n => n.textContent.replace(/^[^:]*Sonderausbildung[^:]*:/, '').trim())
+                          .filter(Boolean)
+                    : [];
+                // [Name, Anzahl]; Anzahl 0 heißt „ganze Mindestbesatzung“
+                const wanted = lines.flatMap(line => {
+                    const count = line.match(/^(\d+)x\s+(.+)$/);
+                    return count ? [[count[2], +count[1]]] : line.replace(/^\((.*)\)$/, '$1').split(/,\s*/).map(name => [name, 0]);
+                });
+                const known = Object.keys(data.training[type] || {});
+                const keys = wanted.map(([name]) => {
+                    const options = keysByName[baseName(name)] || [];
+                    return options.find(key => known.includes(key)) || options[0];
+                });
+                // Abweichende Schreibweise („Einsatzleitung (SEG)“ statt „SEG - Einsatzleitung“): der eine übrige LSSM-Schlüssel
+                const rest = known.filter(key => !keys.includes(key));
+                if (keys.filter(key => !key).length === 1 && rest.length === 1) keys[keys.indexOf(undefined)] = rest[0];
+                if (keys.some(key => !key)) return;
+                delete data.training[type];
+                delete data.trainingAll[type];
+                delete data.trainingPrefer[type];
+                wanted.forEach(([, n], i) => {
+                    (data.training[type] = data.training[type] || {})[keys[i]] = n || 1;
+                    if (!n) (data.trainingAll[type] = data.trainingAll[type] || []).push(keys[i]);
+                });
+            });
+        }
+    }
+
     async function refreshVehicleData() {
         let cached = null;
         try {
@@ -1906,9 +1970,9 @@
         } catch (e) {
             /* neu laden */
         }
-        if (cached && Date.now() - cached.t < CACHE_TTL && cached.v === 3) return;
+        if (cached && Date.now() - cached.t < CACHE_TTL && cached.v === 4) return;
         const vehicles = await (await fetch('https://api.lss-manager.de/de_DE/vehicles')).json();
-        const data = { t: Date.now(), v: 3, staff: {}, training: {}, trainingAll: {}, trainingPrefer: {}, names: {}, req: {}, reqForms: {}, pre: {}, vehicles: {}, possible: {}, buildings: {} };
+        const data = { t: Date.now(), v: 4, staff: {}, training: {}, trainingAll: {}, trainingPrefer: {}, names: {}, req: {}, reqForms: {}, pre: {}, vehicles: {}, possible: {}, buildings: {} };
         // Die Zusatzquellen dürfen fehlen – dann bleibt es bei den eingebauten Bezeichnungen
         await sleep(150);
         const labels = await fetch('https://api.lss-manager.de/de_DE/einsaetze').then(r => r.json()).catch(() => ({}));
@@ -1932,7 +1996,8 @@
             if (!vehicle.staff) return;
             data.staff[type] = [vehicle.staff.min || 0, vehicle.staff.max || 0];
             const required = {};
-            Object.values(vehicle.staff.training || {}).forEach(school => Object.entries(school).forEach(([key, rule]) => {
+            // NEF, NAW, ITW usw. stehen bei zwei Schulen mit gleicher Regel: jeden Lehrgang nur einmal zählen
+            Object.entries(Object.assign({}, ...Object.values(vehicle.staff.training || {}))).forEach(([key, rule]) => {
                 // „alle“: die Mindestbesatzung muss ausgebildet sein (so rechnet auch der LSS Manager)
                 if (rule.all) {
                     required[key] = 1;
@@ -1942,9 +2007,10 @@
                     required[key] = vehicle.staff.trainingAtScene || vehicle.staff.max || 1;
                     (data.trainingPrefer[type] = data.trainingPrefer[type] || []).push(key);
                 } else if (rule.min > 0) required[key] = rule.min;
-            }));
+            });
             if (Object.keys(required).length) data.training[type] = required;
         });
+        await readPurchasePages(data, game.education_data || []).catch(e => console.warn('[LSS Helper] Kaufseiten', e));
         localStorage.setItem(VEHICLE_DATA_KEY, JSON.stringify(data));
         applyVehicleData(data);
         // Eingebaute Namen gehen vor: Sie entsprechen der Schreibweise in der Personalliste
@@ -1969,7 +2035,7 @@
     }
 
     // Wachentyp -> Typ der Schule, die dessen Lehrgänge anbietet (Feuerwehr-, Rettungs-, Polizei-, THW-Schule)
-    const SCHOOL_TYPES = { 0: 1, 18: 1, 2: 3, 5: 3, 20: 3, 6: 8, 19: 8, 9: 10 };
+    const SCHOOL_TYPES = { 0: 1, 18: 1, 2: 3, 5: 3, 12: 3, 20: 3, 25: 3, 6: 8, 11: 8, 13: 8, 17: 8, 19: 8, 24: 8, 29: 8, 9: 10 };
 
     // Gebäudetyp -> Kürzel im Wachennamen ("Ballrechten FW 1"); nur für Namensvorschläge neuer Wachen
     const BUILDING_CODES = { 0: 'FW', 2: 'RW', 4: 'KH', 5: 'RTH', 6: 'PW', 18: 'FW', 19: 'PW', 20: 'RW', 25: 'BW' };
@@ -2050,7 +2116,8 @@
                     if (!found) break;
                     crew.push(found[0]);
                 }
-                if (!add(Math.max(0, v.min - crew.length), v.all) || crew.length > v.max) return;
+                // Braucht die ganze Besatzung den Lehrgang, fährt mindestens einer mit, auch wenn die Daten Mindestbesatzung 0 sagen
+                if (!add(Math.max(0, (v.all.length ? Math.max(1, v.min) : v.min) - crew.length), v.all) || crew.length > v.max) return;
                 crew.forEach(p => (p.used = true));
                 v.staffed = true;
                 v.next = Math.max(v.min, crew.length);
@@ -2065,14 +2132,16 @@
                 progress = false;
                 vehicles.forEach(v => {
                     if (!v.staffed || v.next >= v.max) return;
-                    // Sitzlimit wie bisher aus dem Personal der ganzen Wache; Lehrgangsfahrzeuge nehmen dabei zuerst freie Ausgebildete
-                    // (die werden auch zugewiesen), von anderen Fahrzeugen wird dafür niemand abgezogen
-                    const wanted = v.all.concat(v.prefer);
-                    const extra = (wanted.length && pick(1, wanted, v, [], 1)) || pick(1, [], v, [], maxRank);
+                    // Sitzlimit wie bisher aus dem Personal der ganzen Wache. Freie Plätze bekommen als Bonus zuerst freie Leute
+                    // mit einem Lehrgang des Fahrzeugs (Dekon-P: 1 Pflicht, mehr ist besser). Von anderen Fahrzeugen wird dafür
+                    // niemand abgezogen, und der Lehrgangsbedarf zählt nur die Pflicht.
+                    const keys = v.all.concat(v.prefer, v.partial.map(([key]) => key));
+                    const bonus = keys.reduce((found, key) => found || pick(1, [key], v, [], 1), null);
+                    const extra = bonus || pick(1, [], v, [], maxRank);
                     if (!extra) return;
                     extra[0].used = true;
                     v.next++;
-                    if (wanted.length && wanted.every(key => extra[0].edu.has(key))) v.trained.push(extra[0]);
+                    if (bonus) v.trained.push(extra[0]);
                     progress = true;
                 });
             }
@@ -2275,18 +2344,17 @@
                 // Gleichnamige Fahrzeuge lassen sich in der Personalliste nicht unterscheiden
                 if (!needs || !v.staffed || duplicate(v.caption)) return;
                 const bound = persons.filter(p => p.bound === v.caption);
-                // Muss die Mindestbesatzung ausgebildet sein (z. B. FuStW (AP)) und ist dafür kein Platz frei, gehen Gebundene ohne Lehrgang runter –
-                // nur so viele wie nötig, auf weiteren Plätzen dürfen sie bleiben
-                if (v.all.length) {
-                    const trainedOn = bound.filter(p => v.all.every(key => p.edu.has(key))).length;
-                    const missing = Math.max(0, v.min - trainedOn);
-                    const room = Math.max(0, v.next - bound.length);
-                    bound
-                        .filter(p => p.id && !v.all.every(key => p.edu.has(key)))
-                        .slice(0, Math.max(0, missing - room))
-                        .forEach(person => changes.push({ kind: 'unassign', station, vehicle: v, person, text: `${person.name} von ${v.caption} lösen (Platz für Ausgebildete)` }));
-                }
-                v.trained.filter(p => !bound.includes(p) && p.id).forEach(person => {
+                const incoming = v.trained.filter(p => !bound.includes(p) && p.id);
+                // Ist für die Ausgebildeten kein Platz frei (z. B. GW-Bt voll mit Leuten ohne Lehrgang), gehen Gebundene runter –
+                // nur so viele wie nötig, wer keinen der Lehrgänge des Fahrzeugs hat zuerst
+                const keys = v.all.concat(v.prefer, v.partial.map(([key]) => key));
+                const relevant = p => keys.filter(key => p.edu.has(key)).length;
+                bound
+                    .filter(p => p.id && !v.trained.includes(p))
+                    .sort((a, b) => relevant(a) - relevant(b))
+                    .slice(0, Math.max(0, incoming.length - Math.max(0, v.next - bound.length)))
+                    .forEach(person => changes.push({ kind: 'unassign', station, vehicle: v, person, text: `${person.name} von ${v.caption} lösen (Platz für Ausgebildete)` }));
+                incoming.forEach(person => {
                     changes.push({ kind: 'assign', station, vehicle: v, person, text: `${person.name} → ${v.caption}${person.bound ? ` (bisher ${person.bound})` : ''}` });
                 });
             });
